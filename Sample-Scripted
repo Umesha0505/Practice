@@ -1,0 +1,39 @@
+node 
+{
+
+    def mvnHome = tool 'Maven'   -----------maven installation name
+
+    stage('Checkout')
+     {
+        git branch: 'main',
+            url: 'https://github.com/your-repo/java-webapp.git'  --- GitHub source code path
+     }
+
+    stage('Build') {
+        sh "${mvnHome}/bin/mvn clean package"
+    }
+
+    stage('SonarQube Analysis') 
+     {
+        withSonarQubeEnv('SonarQube') 
+           {
+            sh "${mvnHome}/bin/mvn sonar:sonar"
+        }
+    }
+
+    stage('Upload to Nexus') {
+        sh "${mvnHome}/bin/mvn deploy"
+    }
+
+    stage('Deploy to Tomcat') {
+        deploy adapters: [
+            tomcat9(
+                credentialsId: 'tomcat-creds',   ------- tomcat credentials 
+                path: '',
+                url: 'http://TOMCAT-SERVER:8080'   -----tomcat url
+            )
+        ],
+        contextPath: null,
+        war: '**/*.war'
+    }
+}
