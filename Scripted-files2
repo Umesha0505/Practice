@@ -1,0 +1,140 @@
+node {
+
+    // Tool Configuration
+    def mvnHome = tool name: 'Maven', type: 'maven'
+
+    // Environment Variables
+    env.JAVA_HOME = tool 'JDK17'
+    env.PATH = "${env.JAVA_HOME}/bin:${env.PATH}"
+
+    def artifactVersion = ""
+    def artifactId = ""
+
+    try {
+
+        stage('Checkout Source Code') {
+
+            echo "Checking out source code from Git Repository..."
+
+            git branch: 'main',
+                credentialsId: 'git-credentials',
+                url: 'https://github.com/your-org/java-webapp.git'
+        }
+
+        stage('Clean Workspace') {
+
+            echo "Cleaning old build files..."
+
+            sh "${mvnHome}/bin/mvn clean"
+        }
+
+        stage('Compile Source Code') {
+
+            echo "Compiling application..."
+
+            sh "${mvnHome}/bin/mvn compile"
+        }
+
+        stage('Unit Testing') {
+
+            echo "Executing Unit Tests..."
+
+            sh "${mvnHome}/bin/mvn test"
+        }
+
+        stage('Package Application') {
+
+            echo "Creating WAR file..."
+
+            sh "${mvnHome}/bin/mvn package -DskipTests"
+
+            artifactVersion = sh(
+                script: "${mvnHome}/bin/mvn help:evaluate -Dexpression=project.version -q -DforceStdout",
+                returnStdout: true
+            ).trim()
+
+            artifactId = sh(
+                script: "${mvnHome}/bin/mvn help:evaluate -Dexpression=project.artifactId -q -DforceStdout",
+                returnStdout: true
+            ).trim()
+
+            echo "Artifact Name : ${artifactId}"
+            echo "Artifact Version : ${artifactVersion}"
+        }
+
+        stage('SonarQube Analysis') {
+
+            echo "Running SonarQube Analysis..."
+
+            withSonarQubeEnv('SonarQube') {
+
+                sh """
+                    ${mvnHome}/bin/mvn sonar:sonar \
+                    -Dsonar.projectKey=java-webapp \
+                    -Dsonar.projectName=java-webapp
+                """
+            }
+        }
+
+        stage('Quality Gate') {
+
+            timeout(time: 10, unit: 'MINUTES') {
+
+                waitForQualityGate abortPipeline: true
+            }
+        }
+
+        stage('Upload Artifact to Nexus') {
+
+            echo "Uploading artifact to Nexus Repository..."
+
+            sh """
+                ${mvnHome}/bin/mvn deploy \
+                -DskipTests=true
+            """
+        }
+
+        stage('Deploy to Apache Tomcat') {
+
+            echo "Deploying application to Tomcat..."
+
+            deploy adapters: [
+                tomcat9(
+                    credentialsId: 'tomcat-credentials',
+                    path: '',
+                    url: 'http://TOMCAT-SERVER:8080'
+                )
+            ],
+            contextPath: 'javawebapp',
+            war: "target/*.war"
+        }
+
+        stage('Application Verification') {
+
+            echo "Verifying deployment..."
+
+            sh """
+                sleep 20
+                curl -I http://TOMCAT-SERVER:8080/javawebapp/
+            """
+        }
+
+        currentBuild.result = 'SUCCESS'
+
+    } catch(Exception e) {
+
+        currentBuild.result = 'FAILURE'
+
+        echo "Pipeline Failed: ${e}"
+
+        throw e
+    }
+
+    finally {
+
+        stage('Cleanup') {
+
+            cleanWs()
+        }
+    }
+}
